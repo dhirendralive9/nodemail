@@ -143,6 +143,10 @@ router.post("/domains/:id/delete", async (req, res) => {
 });
 
 router.post("/domains/:id/verify", async (req, res) => {
+  // Make sure the DKIM key exists BEFORE loading the document we save below,
+  // so this route can never overwrite a key it just created.
+  if (!(await Domain.exists({ _id: req.params.id }))) return res.redirect("/domains?error=Domain not found");
+  const dkim = await ensureDkimKey(req.params.id);
   const domainDoc = await Domain.findById(req.params.id);
   if (!domainDoc) return res.redirect("/domains?error=Domain not found");
 
@@ -188,8 +192,7 @@ router.post("/domains/:id/verify", async (req, res) => {
   } catch (err) { /* optional */ }
 
   // ── DKIM (NodeMail's own key) ──
-  const dkim = await ensureDkimKey(domainDoc._id);
-  const keyDoc = await Domain.findById(domainDoc._id); // reload (key may have just been created)
+  const keyDoc = domainDoc;
   results.dkimRecord = dkim;
   try {
     const txt = await dns.resolveTxt(dkim.fqdn);

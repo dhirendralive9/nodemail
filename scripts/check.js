@@ -63,5 +63,20 @@ try {
   fail("helpers", err);
 }
 
+console.log("Data model");
+try {
+  const mongoose = require("mongoose");
+  const Domain = require("../models/Domain");
+  // Saving an older copy of a domain (loaded before its DKIM key existed) must
+  // never write over the key fields.
+  const stale = Domain.hydrate({ _id: new mongoose.Types.ObjectId(), domain: "example.com", createdAt: new Date() });
+  stale.verified = true;
+  const set = ((stale.$__delta() || [])[1] || {}).$set || {};
+  assert.ok(!Object.keys(set).some((k) => /^dkim(Selector|PublicKey|PrivateKey)$/.test(k)), "stale save writes DKIM fields: " + Object.keys(set).join(","));
+  ok("stale domain saves leave DKIM keys untouched");
+} catch (err) {
+  fail("data model", err);
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll checks passed");
 process.exit(failures ? 1 : 0);
