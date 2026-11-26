@@ -10,6 +10,8 @@ const Email   = require("../models/Email");
 const { requireAuth } = require("../lib/auth");
 const { ensureDkimKey, dkimRecord, txtMatchesKey } = require("../lib/dkim");
 const { invalidateDomainCache, RELAY_CONFIGURED, POSTFIX_PORT } = require("../lib/mailer");
+const SmtpServer = require("../models/SmtpServer");
+const { methodValue, describeMethod, spfIncludeFor, parseMethodValue } = require("../lib/sending");
 const {
   str, isObjectId, toIdArray, isEmail, isDomain, requireAdmin, isAdminUser,
 } = require("../lib/security");
@@ -83,6 +85,8 @@ router.get("/domains", async (req, res) => {
     session: req.session,
     relayConfigured: RELAY_CONFIGURED,
     relayHost: process.env.SMTP_HOST || "",
+    smtpServers: await SmtpServer.find().select("name host").sort({ name: 1 }).lean(),
+    methodValue,
     serverHostname: getServerHostname(),
     error: flash(req.query.error),
     success: flash(req.query.success),
@@ -105,17 +109,22 @@ router.post("/domains/add", async (req, res) => {
 
 // ── Choose how mail from this domain is sent: external relay or this server ──
 router.post("/domains/:id/sending", async (req, res) => {
-  const method = str(req.body.sendingMethod, 10);
-  if (!["relay", "direct"].includes(method)) return res.redirect("/domains?error=Invalid sending method");
-  if (method === "relay" && !RELAY_CONFIGURED) {
-    return res.redirect("/domains?error=" + encodeURIComponent("No external SMTP relay is configured (SMTP_HOST in .env)"));
+  const choice = parseMethodValue(str(req.body.sendingMethod, 40));
+  if (!choice) return res.redirect("/domains?error=Invalid sending method");
+  if (choice.sendingMethod === "relay" && !RELAY_CONFIGURED) {
+    return res.redirect("/domains?error=" + encodeURIComponent("No default relay is configured (SMTP_HOST in .env) — add an SMTP server instead"));
+  }
+  if (choice.sendingMethod === "smtp" && !(await SmtpServer.exists({ _id: choice.smtpServer }))) {
+    return res.redirect("/domains?error=" + encodeURIComponent("That SMTP server no longer exists"));
   }
   const domainDoc = await Domain.findById(req.params.id);
   if (!domainDoc) return res.redirect("/domains?error=Domain not found");
-  domainDoc.sendingMethod = method;
+  domainDoc.sendingMethod = choice.sendingMethod;
+  domainDoc.smtpServer = choice.smtpServer;
   await domainDoc.save();
   invalidateDomainCache(domainDoc.domain);
-  const label = method === "direct" ? "this server (direct)" : "the external relay";
+  const servers = await SmtpServer.find().select("name host").lean();
+  const label = describeMethod(domainDoc, servers);
   res.redirect("/domains?success=" + encodeURIComponent(`${domainDoc.domain} now sends via ${label}. Check its DNS Guide for the matching SPF record.`));
 });
 
@@ -232,10 +241,12 @@ router.post("/domains/:id/verify", async (req, res) => {
   }
 
   const sidebar = await getSidebar(req.session.userId);
+  const serversForLabel = await SmtpServer.find().select("name host").lean();
   res.render("settings/domain-verify", {
     domain: domainDoc,
     results,
     sendingMethod: domainDoc.sendingMethod || "relay",
+    sendingLabel: describeMethod(domainDoc, serversForLabel),
     autoconfigResult,
     sidebar,
     session: req.session,
@@ -250,10 +261,13 @@ router.get("/domains/:id/guide", async (req, res) => {
   const dkim = await ensureDkimKey(domainDoc._id);
   const sidebar = await getSidebar(req.session.userId);
 
+  const guideServers = await SmtpServer.find().select("name host spfInclude").lean();
   res.render("settings/domain-guide", {
     domain: domainDoc,
     dkim,
     sendingMethod: domainDoc.sendingMethod || "relay",
+    sendingLabel: describeMethod(domainDoc, guideServers),
+    spfInclude: spfIncludeFor(domainDoc, guideServers),
     relayConfigured: RELAY_CONFIGURED,
     sidebar,
     session: req.session,
@@ -585,3 +599,4 @@ router.get("/security", async (req, res) => {
 });
 
 module.exports = router;
+module.exports.getSidebar = getSidebar;

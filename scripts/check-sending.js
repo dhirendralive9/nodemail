@@ -122,13 +122,17 @@ async function dnsbl(ip, zone) {
     return finish();
   }
   const Domain = require("../models/Domain");
+  const SmtpServer = require("../models/SmtpServer");
   const { txtMatchesKey } = require("../lib/dkim");
+  const { describeMethod, spfIncludeFor } = require("../lib/sending");
   const domains = await Domain.find().lean();
+  const servers = await SmtpServer.find().select("name host spfInclude").lean();
   if (!domains.length) warn("No domains configured yet");
 
   for (const d of domains) {
-    const method = d.sendingMethod === "direct" ? "direct" : "relay";
-    console.log(`\n  ${d.domain}  (sending: ${method === "direct" ? "this server" : "external relay"})`);
+    const method = d.sendingMethod === "direct" ? "direct" : (d.sendingMethod === "smtp" ? "smtp" : "relay");
+    console.log(`\n  ${d.domain}  (sending: ${describeMethod(d, servers)})`);
+    const include = spfIncludeFor(d, servers);
     let spf = "";
     try { spf = (await dns.resolveTxt(d.domain)).map((r) => r.join("")).find((r) => r.startsWith("v=spf1")) || ""; } catch (_) {}
     if (!spf) bad("    no SPF record", "see the domain's DNS Guide");
@@ -138,6 +142,10 @@ async function dnsbl(ip, zone) {
         ? ok(`    SPF authorizes this server: ${spf}`)
         : bad(`    SPF doesn't authorize ${v4}: ${spf}`, `add ip4:${v4}`);
     } else ok(`    SPF: ${spf}`);
+    if (spf && method !== "direct") {
+      if (!include) warn("    unknown SPF include for this provider", "add the provider's SPF include on the SMTP Servers page (or SMTP_SPF_INCLUDE for the default relay) and publish it");
+      else if (!spf.split(/\s+/).includes(include)) bad(`    SPF is missing ${include} for its SMTP provider`, `add ${include} to the SPF record`);
+    }
 
     if (d.dkimSelector && d.dkimPublicKey) {
       let match = false;

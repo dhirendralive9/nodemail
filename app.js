@@ -145,6 +145,7 @@ app.use(csrfOriginCheck({
 app.use("/", require("./routes/auth"));
 app.use("/", require("./routes/autoconfig"));
 app.use("/", require("./routes/emails"));
+app.use("/", require("./routes/smtp"));
 app.use("/", require("./routes/settings"));
 
 // ── 404 ──

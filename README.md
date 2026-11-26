@@ -249,12 +249,13 @@ See `.env.example` for all options with documentation. Required:
 
 ## Sending Mail: External Relay or Your Own Server
 
-Each domain chooses how its outgoing mail is sent (**Domains** page → *Sending*):
+Each domain chooses how its outgoing mail is sent (**Domains** page → *Sending*). SMTP passwords added in the UI are stored encrypted (AES-256-GCM, key from `CREDENTIALS_KEY` or `SESSION_SECRET`).
 
 | Method | How it works | Needs |
 |--------|--------------|-------|
-| **External relay** (default) | Mail goes through your SMTP provider (`SMTP_HOST`, e.g. Bird/Brevo) | Provider account + its SPF include |
+| **Default relay** | Mail goes through the SMTP provider in `.env` (`SMTP_HOST`) | Provider account + its SPF include |
 | **This server** (direct) | Mail goes to a local Postfix (`127.0.0.1:2525`), which delivers straight to recipients' mail servers | Outbound port 25, reverse DNS (PTR) for the server IP, `ip4:` in SPF |
+| **Added SMTP server** | Any provider you add on the **SMTP Servers** page (Bird, Brevo, a client's server…) — host, port, login, SPF include; **Test** checks the login | The provider's SPF include (+ its DKIM record if it asks) |
 
 The method is picked by the **From** domain, so `you@domain-a.com` can send directly while `you@domain-b.com` uses the relay. Mail is **DKIM-signed by NodeMail** with a per-domain key (shown in the domain's DNS Guide) as soon as the DKIM record verifies — for both methods.
 

@@ -9,15 +9,9 @@
 <body>
 <%
   var isDirect = (typeof sendingMethod !== 'undefined' && sendingMethod === 'direct');
-  var relayOn = (typeof relayConfigured === 'undefined') ? true : relayConfigured;
-  var providerInclude = '';
-  if (relayOn && smtpHost) {
-    if (smtpHost.includes('brevo')) providerInclude = 'include:spf.brevo.com';
-    else if (smtpHost.includes('mailgun')) providerInclude = 'include:mailgun.org';
-    else if (smtpHost.includes('sendgrid')) providerInclude = 'include:sendgrid.net';
-    else if (smtpHost.includes('amazonaws')) providerInclude = 'include:amazonses.com';
-    else providerInclude = 'include:' + smtpHost;
-  }
+  var providerInclude = (typeof spfInclude !== 'undefined' && spfInclude) || '';
+  var label = (typeof sendingLabel !== 'undefined' && sendingLabel) || (isDirect ? 'this server (direct)' : 'the external relay');
+  var usesProvider = (typeof sendingMethod !== 'undefined' && sendingMethod !== 'direct');
   var spfParts = ['v=spf1'];
   if (serverIP) spfParts.push('ip4:' + serverIP); else spfParts.push('mx');
   if (providerInclude) spfParts.push(providerInclude);
@@ -140,8 +134,9 @@
 
             <div class="guide-note">
               <strong>&#128161; Tip:</strong> This domain sends via
-              <strong><%= isDirect ? 'this server (direct)' : 'the external relay (' + smtpHost + ')' %></strong>.
-              <% if (serverIP) { %><code>ip4:<%= serverIP %></code> authorizes this server<% } %><% if (providerInclude) { %><%= serverIP ? ' and ' : '' %><code><%= providerInclude %></code> authorizes your relay provider<% } %> — keeping both lets you switch methods any time.
+              <strong><%= label %></strong>.
+              <% if (serverIP) { %><code>ip4:<%= serverIP %></code> authorizes this server<% } %><% if (providerInclude) { %><%= serverIP ? ' and ' : '' %><code><%= providerInclude %></code> authorizes <%= isDirect ? 'the fallback relay' : 'that provider' %><% } %> — keeping both lets you switch methods any time.
+              <% if (usesProvider && !providerInclude) { %><br><strong>&#9888; Add your provider's SPF include</strong> — NodeMail doesn't know it for this server. Copy it from the provider's dashboard (and save it on the SMTP Servers page so it shows here).<% } %>
               If you already have an SPF record, merge these into it — never publish two SPF TXT records.
             </div>
           </div>
@@ -173,8 +168,8 @@
             <div class="guide-note">
               <strong>&#128161; Long value:</strong> the key is longer than 255 characters. Cloudflare and most DNS panels accept it pasted as one value;
               some older panels need it split into several quoted strings in the same TXT record.
-              <% if (!isDirect && providerInclude) { %>
-                <br>Your relay provider (<code><%= smtpHost %></code>) may also ask you to add its own DKIM record — keep both; they use different names.
+              <% if (usesProvider) { %>
+                <br>Your provider may also ask you to add its own DKIM record — keep both; they use different names.
               <% } %>
             </div>
             <% } %>

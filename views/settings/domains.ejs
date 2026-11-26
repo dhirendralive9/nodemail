@@ -42,6 +42,7 @@
           <% if (domains.length === 0) { %>
             <p class="card-desc">No domains added yet. Add a domain above to get started.</p>
           <% } else { %>
+            <div style="overflow-x:auto;">
             <table class="settings-table">
               <thead>
                 <tr>
@@ -73,10 +74,16 @@
                     </td>
                     <td>
                       <form method="POST" action="/domains/<%= d._id %>/sending" style="display:inline-flex;gap:4px;align-items:center;">
-                        <select name="sendingMethod" class="form-select" style="width:auto;padding:4px 26px 4px 8px;font-size:11px;"
+                        <% var cur = methodValue(d); %>
+                        <select name="sendingMethod" class="form-select" style="width:auto;max-width:220px;padding:4px 26px 4px 8px;font-size:11px;"
                                 title="How mail from @<%= d.domain %> is sent">
-                          <option value="relay" <%= (d.sendingMethod || 'relay') === 'relay' ? 'selected' : '' %> <%= relayConfigured ? '' : 'disabled' %>>External relay</option>
-                          <option value="direct" <%= d.sendingMethod === 'direct' ? 'selected' : '' %>>This server</option>
+                          <option value="direct" <%= cur === 'direct' ? 'selected' : '' %>>This server (direct)</option>
+                          <% if (relayConfigured || cur === 'relay') { %>
+                            <option value="relay" <%= cur === 'relay' ? 'selected' : '' %> <%= relayConfigured ? '' : 'disabled' %>>Default relay (<%= relayHost || 'not set' %>)</option>
+                          <% } %>
+                          <% smtpServers.forEach(function (sv) { %>
+                            <option value="smtp:<%= sv._id %>" <%= cur === 'smtp:' + sv._id ? 'selected' : '' %>><%= sv.name %> (<%= sv.host %>)</option>
+                          <% }); %>
                         </select>
                         <button type="submit" class="btn btn-sm">Save</button>
                       </form>
@@ -102,6 +109,7 @@
                 <% }); %>
               </tbody>
             </table>
+            </div>
           <% } %>
         </div>
 
@@ -122,8 +130,12 @@
               <code><%= process.env.INBOUND_SMTP_PORT || 25 %></code>
             </div>
             <div class="info-item">
-              <span class="info-label">External relay</span>
+              <span class="info-label">Default relay (.env)</span>
               <code><%= relayConfigured ? relayHost : 'not configured' %></code>
+            </div>
+            <div class="info-item">
+              <span class="info-label">SMTP servers</span>
+              <code><%= smtpServers.length %></code> <a href="/smtp-servers" style="font-size:11px;">manage</a>
             </div>
             <div class="info-item">
               <span class="info-label">Direct sending</span>
@@ -131,7 +143,8 @@
             </div>
           </div>
           <p class="card-desc" style="margin-top:12px;">
-            <strong>Sending</strong> is chosen per domain by the From address. <em>External relay</em> sends through your SMTP provider;
+            <strong>Sending</strong> is chosen per domain by the From address. <em>Default relay</em> uses the SMTP provider in <code>.env</code>;
+            any <a href="/smtp-servers">SMTP server you add</a> can be picked instead;
             <em>This server</em> delivers directly from <code><%= serverHostname %></code> (run <code>scripts/setup-postfix.sh</code> once, and set reverse DNS for the server IP).
             NodeMail DKIM-signs mail from a domain once its DKIM record verifies.
           </p>

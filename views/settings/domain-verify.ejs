@@ -92,7 +92,7 @@
         <div class="verify-card <%= sendingMethod === 'direct' ? ((results.ptrOk && results.hostResolvesToServer && results.spfAllowsServer) ? 'pass' : 'fail') : 'pass' %>">
           <div class="verify-icon"><%= sendingMethod === 'direct' ? ((results.ptrOk && results.hostResolvesToServer && results.spfAllowsServer) ? '\u2713' : '\u2717') : '\u2713' %></div>
           <div class="verify-body">
-            <h3>Sending: <%= sendingMethod === 'direct' ? 'this server (direct)' : 'external relay' %></h3>
+            <h3>Sending: <%= (typeof sendingLabel !== 'undefined' && sendingLabel) || (sendingMethod === 'direct' ? 'this server (direct)' : 'external relay') %></h3>
             <% if (sendingMethod === 'direct') { %>
               <% if (!results.serverIP) { %>
                 <p class="text-yellow">Server IP unknown — set <code>SERVER_IP</code> in .env so reverse DNS can be checked.</p>
@@ -104,7 +104,7 @@
                 <p><%= results.spfAllowsServer ? '\u2713' : '\u2717' %> SPF authorizes this server<% if (!results.spfAllowsServer) { %> — add <code>ip4:<%= results.serverIP %></code> to the SPF record<% } %></p>
               <% } %>
             <% } else { %>
-              <p>Mail from this domain goes through your SMTP provider. Switch to direct sending on the Domains page.</p>
+              <p>Mail from this domain goes through an external SMTP provider. Change it on the <a href="/domains">Domains</a> page.</p>
             <% } %>
           </div>
         </div>
