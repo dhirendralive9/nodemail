@@ -79,7 +79,7 @@ The install script sets up Node dependencies, PM2, Dovecot IMAP, Maildir sync cr
 npm install
 
 # Start the app
-node app.js
+npm start
 
 # Or with PM2 (production)
 pm2 start app.js --name nodemail --cwd /root/nodemail
@@ -169,6 +169,9 @@ nodemail/
 │   └── LoginLog.js             # Login audit trail
 │
 ├── lib/
+│   ├── security.js             # CSRF, admin guard, validation, rate limits
+│   ├── clientIp.js             # Proxy/Cloudflare-aware client IP
+│   ├── sanitizeHtml.js         # Email HTML sanitizer
 │   ├── mailer.js               # Outbound SMTP (Nodemailer)
 │   ├── inboundSmtp.js          # Inbound SMTP server (port 25)
 │   ├── outboundSmtp.js         # SMTP relay for mail clients (port 587)
@@ -205,6 +208,7 @@ nodemail/
 │
 ├── scripts/
 │   ├── install.sh              # One-command installer
+│   ├── check.js                # Pre-deploy self-test (npm run check)
 │   └── sync-maildir.js         # MongoDB → Maildir sync for Dovecot
 │
 ├── public/
@@ -228,7 +232,55 @@ Users can view connection settings at `/client-setup` in the web UI.
 
 ## Environment Variables
 
-See `.env.example` for all options with documentation.
+See `.env.example` for all options with documentation. Required:
+
+| Variable | Why |
+|----------|-----|
+| `SESSION_SECRET` | Signs session cookies. Random, 32+ chars (`openssl rand -hex 32`). The app refuses to start without it. |
+| `ADMIN_PASS` | Only on first run, 12+ chars. Remove it after logging in. |
+| `DOVECOT_AUTH_SECRET` | Shared secret between the Dovecot auth wrapper and the app. IMAP logins are refused without it. |
+| `WEBHOOK_SECRET` | Webhook inbound mode only. The webhook is disabled without it. |
+
+`scripts/install.sh` generates the secrets automatically when they're left as placeholders.
+
+## Security Model
+
+- **Admin** = the first user created. Only the admin can manage domains, mailboxes, users and view the security log.
+- **Sessions** are stored in MongoDB (`sessions` collection), cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. Changing a password signs out the user's other devices.
+- **CSRF**: state-changing requests must come from the same origin (Origin/Referer check).
+- **Email HTML** is sanitized server-side and rendered in a script-less sandboxed iframe on a light background.
+- **Client IP**: only the local reverse proxy is trusted (`TRUST_PROXY=loopback`); `CF-Connecting-IP` is honoured only for requests that actually come from Cloudflare's IP ranges.
+- **Rate limits**: global per-IP limit, login limit, IP bans shared by web, SMTP relay and IMAP logins, per-user hourly caps on the SMTP relay.
+- The web app listens on `127.0.0.1` by default (`BIND_HOST`) — publish it through Nginx with HTTPS.
+
+Run `npm run check` before deploying (syntax-checks all code and compiles every view).
+
+## Upgrading an existing install (v1.0 → v1.1)
+
+```bash
+cd /root/nodemail
+git pull                      # or copy the new files over
+npm install --production
+
+# 1. Secrets — add to .env if missing (install.sh does this for you):
+#      SESSION_SECRET=<openssl rand -hex 32>   (if still the placeholder)
+#      DOVECOT_AUTH_SECRET=<openssl rand -hex 32>
+#      WEBHOOK_SECRET=<openssl rand -hex 32>   (webhook mode only)
+chmod 600 .env
+chmod 700 /root               # older install.sh made /root world-readable
+
+# 2. Regenerate the Dovecot auth wrapper so it sends the shared secret
+sudo bash scripts/install.sh  # keeps your .env; fills missing secrets
+
+# 3. Verify and restart
+npm run check
+pm2 restart nodemail --update-env
+```
+
+Notes:
+- Everyone is signed out once (new session store and cookie name).
+- If you run the app in Docker/Coolify instead of behind a local Nginx, set `BIND_HOST=0.0.0.0` and `TRUST_PROXY` to your proxy's network (e.g. `"loopback, 172.16.0.0/12"`).
+- Webhook providers must now call `/webhook/inbound?token=<WEBHOOK_SECRET>` (or send an `X-Webhook-Token` header).
 
 ## License
 

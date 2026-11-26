@@ -1,7 +1,18 @@
 const express = require("express");
 const router  = express.Router();
 
+const { str, isEmail, isDomain } = require("../lib/security");
+
 const MAIL_HOSTNAME   = process.env.MAIL_HOSTNAME || "mail.localhost";
+
+// Everything echoed into XML responses is escaped/validated (prevents XML/XSS injection).
+function xmlEscape(s) {
+  return String(s || "").replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c]));
+}
+function cleanEmail(v) {
+  const e = str(v, 254).trim().toLowerCase();
+  return isEmail(e) ? e : "";
+}
 const IMAP_PORT       = process.env.IMAP_PORT || "993";
 const SMTP_RELAY_PORT = process.env.SMTP_RELAY_PORT || "587";
 
@@ -12,9 +23,12 @@ const SMTP_RELAY_PORT = process.env.SMTP_RELAY_PORT || "587";
  */
 router.get("/mail/config-v1.1.xml", (req, res) => {
   // Extract domain from query or host header
-  const emailDomain = req.query.emailaddress
-    ? req.query.emailaddress.split("@")[1]
-    : req.hostname.replace("autoconfig.", "");
+  const fromQuery = cleanEmail(req.query.emailaddress);
+  let emailDomain = fromQuery
+    ? fromQuery.split("@")[1]
+    : String(req.hostname || "").toLowerCase().replace(/^autoconfig\./, "");
+  if (!isDomain(emailDomain)) emailDomain = "";
+  emailDomain = xmlEscape(emailDomain);
 
   res.set("Content-Type", "application/xml");
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
@@ -45,8 +59,10 @@ router.get("/mail/config-v1.1.xml", (req, res) => {
 
 // Also serve at .well-known path
 router.get("/.well-known/autoconfig/mail/config-v1.1.xml", (req, res) => {
-  req.url = "/mail/config-v1.1.xml";
-  router.handle(req, res);
+  // Keep the query string: on Express 5, req.query is re-parsed from req.url.
+  const qs = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+  req.url = "/mail/config-v1.1.xml" + qs;
+  router.handle(req, res, () => res.status(404).end());
 });
 
 /**
@@ -56,10 +72,8 @@ router.get("/.well-known/autoconfig/mail/config-v1.1.xml", (req, res) => {
  */
 router.post("/autodiscover/autodiscover.xml", express.text({ type: "*/xml" }), (req, res) => {
   // Extract email from request body
-  let emailAddress = "";
-  const match = (req.body || "").match(/<EMailAddress>(.*?)<\/EMailAddress>/i);
-  if (match) emailAddress = match[1];
-  const localPart = emailAddress.split("@")[0] || "";
+  const match = str(req.body, 20000).match(/<EMailAddress>(.*?)<\/EMailAddress>/i);
+  const emailAddress = xmlEscape(cleanEmail(match ? match[1] : ""));
 
   res.set("Content-Type", "application/xml");
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
@@ -91,8 +105,7 @@ router.post("/autodiscover/autodiscover.xml", express.text({ type: "*/xml" }), (
 
 // Outlook also tries GET
 router.get("/autodiscover/autodiscover.xml", (req, res) => {
-  const emailAddress = req.query.Email || req.query.email || "";
-  const localPart = emailAddress.split("@")[0] || "";
+  const emailAddress = xmlEscape(cleanEmail(req.query.Email || req.query.email));
   res.set("Content-Type", "application/xml");
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">

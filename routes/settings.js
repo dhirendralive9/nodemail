@@ -8,8 +8,25 @@ const User    = require("../models/User");
 const Folder  = require("../models/Folder");
 const Email   = require("../models/Email");
 const { requireAuth } = require("../lib/auth");
+const {
+  str, isObjectId, toIdArray, isEmail, isDomain, requireAdmin, isAdminUser,
+} = require("../lib/security");
+
+const MIN_PASSWORD = 10;
 
 router.use(requireAuth);
+
+// ── Admin-only areas: domains, mailboxes, users, security log ──
+router.use(["/domains", "/mailboxes", "/users", "/security"], requireAdmin);
+
+// Reject malformed IDs before they reach Mongo
+router.param("id", (req, res, next, id) => {
+  if (!isObjectId(id)) return res.status(404).send("Not found");
+  next();
+});
+
+// Flash messages come from the query string; keep them short.
+const flash = (v) => (str(v, 200) || null);
 
 // ── Helper: sidebar ──
 async function getSidebar(userId) {
@@ -34,33 +51,44 @@ function getServerHostname() {
   return process.env.MAIL_HOSTNAME || os.hostname();
 }
 
+function detectServerIP() {
+  let serverIP = process.env.SERVER_IP || "";
+  if (!serverIP) {
+    try {
+      const ifaces = os.networkInterfaces();
+      for (const name of Object.keys(ifaces)) {
+        for (const iface of ifaces[name]) {
+          if (iface.family === "IPv4" && !iface.internal) { serverIP = iface.address; break; }
+        }
+        if (serverIP) break;
+      }
+    } catch (_) {}
+  }
+  return serverIP;
+}
+
 // ═══════════════════════════════════════════
-//  DOMAINS
+//  DOMAINS (admin)
 // ═══════════════════════════════════════════
 
 router.get("/domains", async (req, res) => {
   const domains = await Domain.find().sort({ createdAt: -1 }).lean();
   const sidebar = await getSidebar(req.session.userId);
-  const serverHostname = getServerHostname();
 
   res.render("settings/domains", {
     domains,
     sidebar,
     session: req.session,
-    serverHostname,
-    error: req.query.error || null,
-    success: req.query.success || null,
+    serverHostname: getServerHostname(),
+    error: flash(req.query.error),
+    success: flash(req.query.success),
   });
 });
 
 router.post("/domains/add", async (req, res) => {
-  let { domain } = req.body;
+  const domain = str(req.body.domain, 260).toLowerCase().trim().replace(/^@/, "");
   if (!domain) return res.redirect("/domains?error=Domain is required");
-
-  domain = domain.toLowerCase().trim().replace(/^@/, "");
-  if (!/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
-    return res.redirect("/domains?error=Invalid domain format");
-  }
+  if (!isDomain(domain)) return res.redirect("/domains?error=Invalid domain format");
 
   const exists = await Domain.findOne({ domain });
   if (exists) return res.redirect("/domains?error=Domain already added");
@@ -73,7 +101,6 @@ router.post("/domains/:id/delete", async (req, res) => {
   const domainDoc = await Domain.findById(req.params.id);
   if (domainDoc) {
     await Mailbox.deleteMany({ domain: domainDoc.domain });
-    // Clean up autoconfig Nginx config
     try {
       const { removeAutoconfig } = require("../lib/autoProvision");
       removeAutoconfig(domainDoc.domain);
@@ -103,7 +130,7 @@ router.post("/domains/:id/verify", async (req, res) => {
       if (pointsToUs) results.mxPointsToUs = true;
     }
   } catch (err) {
-    results.mxError = err.code === "ENODATA" ? "No MX records found" : err.message;
+    results.mxError = err.code === "ENODATA" ? "No MX records found" : "MX lookup failed";
   }
 
   try {
@@ -115,7 +142,7 @@ router.post("/domains/:id/verify", async (req, res) => {
       results.spfValue = spfRecord;
     }
   } catch (err) {
-    results.spfError = err.code === "ENODATA" ? "No TXT records found" : err.message;
+    results.spfError = err.code === "ENODATA" ? "No TXT records found" : "TXT lookup failed";
   }
 
   try {
@@ -133,7 +160,6 @@ router.post("/domains/:id/verify", async (req, res) => {
   domainDoc.verified = results.mx && results.spf;
   await domainDoc.save();
 
-  // Auto-provision autoconfig/autodiscover Nginx + SSL if verified
   let autoconfigResult = null;
   if (domainDoc.verified) {
     try {
@@ -142,7 +168,7 @@ router.post("/domains/:id/verify", async (req, res) => {
       console.log(`Autoconfig for ${domainDoc.domain}:`, autoconfigResult.message);
     } catch (err) {
       console.error(`Autoconfig error for ${domainDoc.domain}:`, err.message);
-      autoconfigResult = { success: false, message: err.message };
+      autoconfigResult = { success: false, message: "Autoconfig setup failed — check the server log." };
     }
   }
 
@@ -162,30 +188,13 @@ router.get("/domains/:id/guide", async (req, res) => {
   if (!domainDoc) return res.redirect("/domains?error=Domain not found");
 
   const sidebar = await getSidebar(req.session.userId);
-  const serverHostname = getServerHostname();
-
-  let serverIP = process.env.SERVER_IP || "";
-  if (!serverIP) {
-    try {
-      const ifaces = os.networkInterfaces();
-      for (const name of Object.keys(ifaces)) {
-        for (const iface of ifaces[name]) {
-          if (iface.family === "IPv4" && !iface.internal) {
-            serverIP = iface.address;
-            break;
-          }
-        }
-        if (serverIP) break;
-      }
-    } catch (_) {}
-  }
 
   res.render("settings/domain-guide", {
     domain: domainDoc,
     sidebar,
     session: req.session,
-    serverHostname,
-    serverIP,
+    serverHostname: getServerHostname(),
+    serverIP: detectServerIP(),
     smtpHost: process.env.SMTP_HOST || "smtp-relay.brevo.com",
     inboundMode: process.env.INBOUND_MODE || "smtp",
     inboundPort: process.env.INBOUND_SMTP_PORT || 25,
@@ -193,10 +202,9 @@ router.get("/domains/:id/guide", async (req, res) => {
 });
 
 // ═══════════════════════════════════════════
-//  MAILBOXES
+//  MAILBOXES (admin)
 // ═══════════════════════════════════════════
 
-// ── List page (compact table) ──
 router.get("/mailboxes", async (req, res) => {
   const mailboxes = await Mailbox.find()
     .populate("assignedUsers", "email name")
@@ -209,23 +217,26 @@ router.get("/mailboxes", async (req, res) => {
     domains,
     sidebar,
     session: req.session,
-    error: req.query.error || null,
-    success: req.query.success || null,
+    error: flash(req.query.error),
+    success: flash(req.query.success),
   });
 });
 
-// ── Create mailbox → redirect to its settings page ──
 router.post("/mailboxes/add", async (req, res) => {
-  const { localPart, domain, displayName } = req.body;
-  if (!localPart || !domain) return res.redirect("/mailboxes?error=Address and domain required");
+  const localPartRaw = str(req.body.localPart, 64);
+  const domain = str(req.body.domain, 253).toLowerCase().trim();
+  const displayName = str(req.body.displayName, 100).trim();
+  if (!localPartRaw || !domain) return res.redirect("/mailboxes?error=Address and domain required");
 
-  const clean = localPart.toLowerCase().trim().replace(/[^a-z0-9._-]/g, "");
-  if (!clean) return res.redirect("/mailboxes?error=Invalid address");
+  const clean = localPartRaw.toLowerCase().trim().replace(/[^a-z0-9._-]/g, "");
+  if (!clean || clean.startsWith(".") || clean.endsWith(".") || clean.includes("..")) {
+    return res.redirect("/mailboxes?error=Invalid address");
+  }
 
-  const address = `${clean}@${domain}`;
   const domainDoc = await Domain.findOne({ domain });
   if (!domainDoc) return res.redirect("/mailboxes?error=Domain not found");
 
+  const address = `${clean}@${domain}`;
   const exists = await Mailbox.findOne({ address });
   if (exists) return res.redirect("/mailboxes?error=Mailbox already exists");
 
@@ -234,74 +245,89 @@ router.post("/mailboxes/add", async (req, res) => {
     displayName: displayName || clean,
   });
 
-  res.redirect(`/mailboxes/${mb._id}?success=Mailbox ${address} created. Configure it below.`);
+  res.redirect(`/mailboxes/${mb._id}?success=${encodeURIComponent(`Mailbox ${address} created. Configure it below.`)}`);
 });
 
-// ── Individual mailbox settings page ──
 router.get("/mailboxes/:id", async (req, res) => {
   const mb = await Mailbox.findById(req.params.id)
     .populate("assignedUsers", "email name").lean();
   if (!mb) return res.redirect("/mailboxes?error=Mailbox not found");
 
-  const users = await User.find().sort("email").lean();
+  const users = await User.find().select("email name").sort("email").lean();
   const sidebar = await getSidebar(req.session.userId);
 
   res.render("settings/mailbox-settings", {
     mb, users, sidebar, session: req.session,
-    error: req.query.error || null,
-    success: req.query.success || null,
+    error: flash(req.query.error),
+    success: flash(req.query.success),
   });
 });
 
-// ── Save all settings for a mailbox ──
 router.post("/mailboxes/:id/save", async (req, res) => {
   const mb = await Mailbox.findById(req.params.id);
   if (!mb) return res.redirect("/mailboxes?error=Mailbox not found");
 
-  const { displayName, catchAll, userIds, forwardEnabled, forwardTo, forwardKeepCopy } = req.body;
+  const displayName = str(req.body.displayName, 100).trim();
+  const catchAll = req.body.catchAll === "on";
+  const forwardEnabled = req.body.forwardEnabled === "on";
+  const forwardKeepCopy = req.body.forwardKeepCopy === "on";
 
-  mb.displayName = (displayName || mb.localPart).trim();
+  const forwardTo = str(req.body.forwardTo, 2000)
+    .split(",").map(a => a.trim().toLowerCase()).filter(Boolean);
+  const badForward = forwardTo.find(a => !isEmail(a));
+  if (badForward) {
+    return res.redirect(`/mailboxes/${mb._id}?error=${encodeURIComponent(`Invalid forwarding address: ${badForward.slice(0, 80)}`)}`);
+  }
+  if (forwardTo.length > 10) {
+    return res.redirect(`/mailboxes/${mb._id}?error=${encodeURIComponent("At most 10 forwarding addresses")}`);
+  }
+  if (forwardTo.includes(mb.address)) {
+    return res.redirect(`/mailboxes/${mb._id}?error=${encodeURIComponent("A mailbox cannot forward to itself")}`);
+  }
 
-  if (catchAll === "on" && !mb.catchAll) {
+  // Only assign users that actually exist
+  const requestedIds = toIdArray(req.body.userIds);
+  const validIds = requestedIds.length
+    ? (await User.find({ _id: { $in: requestedIds } }).select("_id").lean()).map(u => u._id)
+    : [];
+
+  mb.displayName = displayName || mb.localPart;
+
+  if (catchAll && !mb.catchAll) {
     await Mailbox.updateMany(
       { domain: mb.domain, catchAll: true, _id: { $ne: mb._id } },
       { $set: { catchAll: false } }
     );
   }
-  mb.catchAll = catchAll === "on";
-
-  mb.assignedUsers = !userIds ? [] : (Array.isArray(userIds) ? userIds : [userIds]);
-
-  mb.forwardEnabled = forwardEnabled === "on";
-  mb.forwardTo = forwardTo
-    ? forwardTo.split(",").map(a => a.trim().toLowerCase()).filter(a => a && a.includes("@"))
-    : [];
-  mb.forwardKeepCopy = forwardKeepCopy === "on";
+  mb.catchAll = catchAll;
+  mb.assignedUsers = validIds;
+  mb.forwardEnabled = forwardEnabled;
+  mb.forwardTo = forwardTo;
+  mb.forwardKeepCopy = forwardKeepCopy;
 
   await mb.save();
   res.redirect(`/mailboxes/${mb._id}?success=Settings saved`);
 });
 
-// ── Toggle active ──
 router.post("/mailboxes/:id/toggle", async (req, res) => {
   const mb = await Mailbox.findById(req.params.id);
-  if (mb) { mb.active = !mb.active; await mb.save(); }
-  res.redirect(`/mailboxes/${mb ? mb._id : ''}`);
+  if (!mb) return res.redirect("/mailboxes?error=Mailbox not found");
+  mb.active = !mb.active;
+  await mb.save();
+  res.redirect(`/mailboxes/${mb._id}`);
 });
 
-// ── Delete ──
 router.post("/mailboxes/:id/delete", async (req, res) => {
   await Mailbox.findByIdAndDelete(req.params.id);
   res.redirect("/mailboxes?success=Mailbox deleted");
 });
 
 // ═══════════════════════════════════════════
-//  USERS
+//  USERS (admin)
 // ═══════════════════════════════════════════
 
 router.get("/users", async (req, res) => {
-  const users = await User.find().sort({ createdAt: -1 }).lean();
-  // For each user, find their assigned mailboxes
+  const users = await User.find().select("-password").sort({ createdAt: -1 }).lean();
   for (const u of users) {
     u.mailboxes = await Mailbox.find({ assignedUsers: u._id }).select("address").lean();
   }
@@ -311,20 +337,29 @@ router.get("/users", async (req, res) => {
     users,
     sidebar,
     session: req.session,
-    error: req.query.error || null,
-    success: req.query.success || null,
+    error: flash(req.query.error),
+    success: flash(req.query.success),
   });
 });
 
 router.post("/users/add", async (req, res) => {
-  const { email, password, name } = req.body;
+  const email = str(req.body.email, 254).toLowerCase().trim();
+  const password = str(req.body.password, 1024);
+  const name = str(req.body.name, 100).trim();
+
   if (!email || !password) return res.redirect("/users?error=Email and password required");
+  if (!isEmail(email)) return res.redirect("/users?error=Invalid email address");
+  if (password.length < MIN_PASSWORD) {
+    return res.redirect(`/users?error=${encodeURIComponent(`Password must be at least ${MIN_PASSWORD} characters`)}`);
+  }
 
   try {
-    await User.create({ email: email.toLowerCase().trim(), password, name: name || "" });
+    await User.create({ email, password, name });
     res.redirect("/users?success=User created. Assign mailboxes in the Mailboxes page.");
   } catch (err) {
-    res.redirect(`/users?error=${encodeURIComponent(err.message)}`);
+    const msg = err && err.code === 11000 ? "A user with that email already exists" : "Could not create user";
+    if (!(err && err.code === 11000)) console.error("User create error:", err);
+    res.redirect(`/users?error=${encodeURIComponent(msg)}`);
   }
 });
 
@@ -332,7 +367,9 @@ router.post("/users/:id/delete", async (req, res) => {
   if (req.params.id === req.session.userId.toString()) {
     return res.redirect("/users?error=Cannot delete yourself");
   }
-  // Remove user from all mailbox assignments
+  if (await isAdminUser(req.params.id)) {
+    return res.redirect("/users?error=Cannot delete the admin account");
+  }
   await Mailbox.updateMany({ assignedUsers: req.params.id }, { $pull: { assignedUsers: req.params.id } });
   await User.findByIdAndDelete(req.params.id);
   await Email.deleteMany({ owner: req.params.id });
@@ -341,42 +378,24 @@ router.post("/users/:id/delete", async (req, res) => {
 });
 
 // ═══════════════════════════════════════════
-//  CLIENT SETUP (Thunderbird/Outlook/iOS)
+//  CLIENT SETUP (all users)
 // ═══════════════════════════════════════════
 
 router.get("/client-setup", async (req, res) => {
   const sidebar = await getSidebar(req.session.userId);
-  const mailboxes = await Mailbox.find({ assignedUsers: req.session.userId, active: true })
-    .sort({ domain: 1, localPart: 1 }).lean();
-
-  // If admin, show all mailboxes
-  const firstUser = await User.findOne().sort({ createdAt: 1 });
-  const isAdmin = firstUser && firstUser._id.toString() === req.session.userId.toString();
+  const isAdmin = await isAdminUser(req.session.userId);
   const allMailboxes = isAdmin
     ? await Mailbox.find({ active: true }).sort({ domain: 1, localPart: 1 }).lean()
-    : mailboxes;
+    : await Mailbox.find({ assignedUsers: req.session.userId, active: true }).sort({ domain: 1, localPart: 1 }).lean();
 
   const hostname = process.env.MAIL_HOSTNAME || os.hostname();
-
-  let serverIP = process.env.SERVER_IP || "";
-  if (!serverIP) {
-    try {
-      const ifaces = os.networkInterfaces();
-      for (const name of Object.keys(ifaces)) {
-        for (const iface of ifaces[name]) {
-          if (iface.family === "IPv4" && !iface.internal) { serverIP = iface.address; break; }
-        }
-        if (serverIP) break;
-      }
-    } catch (_) {}
-  }
 
   res.render("settings/client-setup", {
     sidebar,
     session: req.session,
     mailboxes: allMailboxes,
     hostname,
-    serverIP,
+    serverIP: detectServerIP(),
     smtpRelayPort: process.env.SMTP_RELAY_PORT || "587",
     imapHost: process.env.IMAP_HOST || hostname,
     imapPort: process.env.IMAP_PORT || "993",
@@ -385,11 +404,11 @@ router.get("/client-setup", async (req, res) => {
 });
 
 // ═══════════════════════════════════════════
-//  PROFILE
+//  PROFILE (all users)
 // ═══════════════════════════════════════════
 
 router.get("/profile", async (req, res) => {
-  const user = await User.findById(req.session.userId).lean();
+  const user = await User.findById(req.session.userId).select("-password").lean();
   if (!user) return res.redirect("/login");
 
   const mailboxes = await Mailbox.find({ assignedUsers: req.session.userId, active: true })
@@ -401,84 +420,82 @@ router.get("/profile", async (req, res) => {
     mailboxes,
     sidebar,
     session: req.session,
-    error: req.query.error || null,
-    success: req.query.success || null,
+    error: flash(req.query.error),
+    success: flash(req.query.success),
   });
 });
 
 router.post("/profile/update", async (req, res) => {
-  const { name } = req.body;
   const user = await User.findById(req.session.userId);
   if (!user) return res.redirect("/login");
 
-  user.name = (name || "").trim();
+  user.name = str(req.body.name, 100).trim();
   await user.save();
-
-  // Update session
   req.session.userName = user.name || user.email;
 
   res.redirect("/profile?success=Profile updated");
 });
 
-router.post("/profile/password", async (req, res) => {
-  const { currentPassword, newPassword, confirmPassword } = req.body;
+router.post("/profile/password", async (req, res, next) => {
+  const currentPassword = str(req.body.currentPassword, 1024);
+  const newPassword = str(req.body.newPassword, 1024);
+  const confirmPassword = str(req.body.confirmPassword, 1024);
+
   const user = await User.findById(req.session.userId);
   if (!user) return res.redirect("/login");
 
-  // Validate current password
-  const valid = await user.checkPassword(currentPassword);
-  if (!valid) {
+  if (!(await user.checkPassword(currentPassword))) {
     return res.redirect("/profile?error=Current password is incorrect");
   }
-
-  // Validate new password
-  if (!newPassword || newPassword.length < 6) {
-    return res.redirect("/profile?error=New password must be at least 6 characters");
+  if (newPassword.length < MIN_PASSWORD) {
+    return res.redirect(`/profile?error=${encodeURIComponent(`New password must be at least ${MIN_PASSWORD} characters`)}`);
   }
-
   if (newPassword !== confirmPassword) {
     return res.redirect("/profile?error=New passwords do not match");
   }
 
   user.password = newPassword;
-  await user.save();
+  await user.save(); // sets passwordChangedAt → other sessions are signed out
 
-  res.redirect("/profile?success=Password changed successfully");
+  // Keep THIS session valid with a fresh ID.
+  const keep = {
+    userId: req.session.userId,
+    userEmail: req.session.userEmail,
+    userName: req.session.userName,
+  };
+  req.session.regenerate((err) => {
+    if (err) return next(err);
+    Object.assign(req.session, keep, { loginAt: Date.now() + 1 });
+    req.session.save((err2) => {
+      if (err2) return next(err2);
+      res.redirect("/profile?success=Password changed. Other devices have been signed out.");
+    });
+  });
 });
 
 // ═══════════════════════════════════════════
-//  SECURITY — Login Logs (admin only)
+//  SECURITY — Login Logs (admin)
 // ═══════════════════════════════════════════
 
 router.get("/security", async (req, res) => {
-  // Admin check
-  const firstUser = await User.findOne().sort({ createdAt: 1 });
-  const isAdmin = firstUser && firstUser._id.toString() === req.session.userId.toString();
-  if (!isAdmin) return res.redirect("/?error=Admin access required");
-
   const LoginLog = require("../models/LoginLog");
   const { MAX_FAILURES, BAN_WINDOW_MIN, BAN_DURATION_MIN } = require("../lib/ipban");
 
-  const page = Math.max(1, parseInt(req.query.page) || 1);
+  const page = Math.max(1, parseInt(str(req.query.page), 10) || 1);
   const limit = 50;
   const skip = (page - 1) * limit;
-  const filter = req.query.filter || "all"; // all, failed, success, banned
+  const filterRaw = str(req.query.filter);
+  const filter = ["all", "failed", "success", "banned"].includes(filterRaw) ? filterRaw : "all";
 
-  let query = {};
+  const query = {};
   if (filter === "failed")  query.success = false;
   if (filter === "success") query.success = true;
   if (filter === "banned")  query.reason = "ip_banned";
 
   const total = await LoginLog.countDocuments(query);
-  const logs = await LoginLog.find(query)
-    .sort({ date: -1 })
-    .skip(skip)
-    .limit(limit)
-    .lean();
-
+  const logs = await LoginLog.find(query).sort({ date: -1 }).skip(skip).limit(limit).lean();
   const pages = Math.ceil(total / limit);
 
-  // Stats
   const now = new Date();
   const last24h = new Date(now - 24 * 60 * 60 * 1000);
   const last7d  = new Date(now - 7 * 24 * 60 * 60 * 1000);

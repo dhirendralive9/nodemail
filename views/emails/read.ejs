@@ -72,7 +72,7 @@
         <% } %>
 
         <div class="email-body">
-          <% if (email.htmlBody && email.htmlBody.trim()) { %>
+          <% if (safeHtmlBody && safeHtmlBody.trim()) { %>
             <%
               // Render sender HTML on a light card (like Gmail/Outlook) so the
               // sender's intended dark-on-white colors stay legible. Forcing a
@@ -85,13 +85,15 @@
                 + 'img{max-width:100%;height:auto;}'
                 + 'table{max-width:100%;}'
                 + '</style>';
+              // safeHtmlBody is sanitized server-side (no scripts, handlers, forms);
+              // the sandbox (no allow-scripts) is a second, independent layer.
               // Escape for the srcdoc attribute context (& first, then ") so the
               // browser reconstructs the exact original HTML before parsing it.
-              var safeHtml = (baseHead + email.htmlBody).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+              var safeHtml = (baseHead + safeHtmlBody).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
             %>
             <iframe
               srcdoc="<%- safeHtml %>"
-              sandbox="allow-same-origin"
+              sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
               referrerpolicy="no-referrer"
               style="width:100%;border:1px solid var(--border);border-radius:var(--radius);min-height:300px;background:#ffffff;"
               onload="try{this.style.height=Math.max(300,this.contentWindow.document.body.scrollHeight+40)+'px';}catch(e){}"

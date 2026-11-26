@@ -40,16 +40,20 @@ function ensureMaildir(basePath) {
   }
 }
 
+// Strip CR/LF so stored values can't inject extra MIME headers.
+const h = (v) => String(v == null ? "" : v).replace(/[\r\n]+/g, " ");
+const MAILDIR_SAFE = /^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/;
+
 function emailToRfc822(email) {
   const date = new Date(email.date).toUTCString();
   const headers = [
-    `From: ${email.fromName ? email.fromName + " <" + email.from + ">" : email.from}`,
-    `To: ${email.to.join(", ")}`,
-    email.cc && email.cc.length > 0 ? `Cc: ${email.cc.join(", ")}` : null,
-    `Subject: ${email.subject}`,
+    `From: ${email.fromName ? h(email.fromName) + " <" + h(email.from) + ">" : h(email.from)}`,
+    `To: ${h((email.to || []).join(", "))}`,
+    email.cc && email.cc.length > 0 ? `Cc: ${h(email.cc.join(", "))}` : null,
+    `Subject: ${h(email.subject)}`,
     `Date: ${date}`,
-    `Message-ID: ${email.messageId || "<" + email._id + "@nodemail>"}`,
-    email.inReplyTo ? `In-Reply-To: ${email.inReplyTo}` : null,
+    `Message-ID: ${h(email.messageId) || "<" + email._id + "@nodemail>"}`,
+    email.inReplyTo ? `In-Reply-To: ${h(email.inReplyTo)}` : null,
     `MIME-Version: 1.0`,
   ].filter(Boolean).join("\r\n");
 
@@ -107,6 +111,8 @@ async function main() {
     if (!targetEmail && userMailboxes.length > 0) targetEmail = userMailboxes[0].address;
     if (!targetEmail) targetEmail = email.owner.email;
 
+    targetEmail = String(targetEmail).toLowerCase();
+    if (!MAILDIR_SAFE.test(targetEmail) || targetEmail.includes("..")) continue;
     const [localPart, domain] = targetEmail.split("@");
     if (!domain) continue;
 
@@ -128,7 +134,7 @@ async function main() {
 
   if (synced > 0) {
     try {
-      require("child_process").execSync(`chown -R vmail:vmail ${VMAIL_DIR}`, { stdio: "pipe" });
+      require("child_process").execFileSync("chown", ["-R", "vmail:vmail", VMAIL_DIR], { stdio: "pipe" });
     } catch (_) {}
     console.log(`Synced ${synced} emails to Maildir`);
   }

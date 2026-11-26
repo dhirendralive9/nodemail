@@ -7,7 +7,7 @@ const loginLogSchema = new mongoose.Schema({
   userAgent: { type: String, default: "" },
   success:   { type: Boolean, required: true },
   reason:    { type: String, default: "" }, // "ok", "bad_password", "user_not_found", "ip_banned", "turnstile_fail"
-  date:      { type: Date, default: Date.now, index: true },
+  date:      { type: Date, default: Date.now }, // TTL index below (a second plain index here blocked the TTL)
 });
 
 loginLogSchema.index({ ip: 1, date: 1 });
