@@ -173,7 +173,8 @@ nodemail/
 │   ├── security.js             # CSRF, admin guard, validation, rate limits
 │   ├── clientIp.js             # Proxy/Cloudflare-aware client IP
 │   ├── sanitizeHtml.js         # Email HTML sanitizer
-│   ├── mailer.js               # Outbound SMTP (Nodemailer)
+│   ├── mailer.js               # Outbound routing: relay or direct, per domain
+│   ├── dkim.js                 # Per-domain DKIM keys
 │   ├── inboundSmtp.js          # Inbound SMTP server (port 25)
 │   ├── outboundSmtp.js         # SMTP relay for mail clients (port 587)
 │   ├── spamFilter.js           # SPF/DKIM/DMARC verification
@@ -210,6 +211,8 @@ nodemail/
 ├── scripts/
 │   ├── install.sh              # One-command installer
 │   ├── check.js                # Pre-deploy self-test (npm run check)
+│   ├── check-sending.js        # Direct-sending diagnostics (npm run check:sending)
+│   ├── setup-postfix.sh        # Send-only Postfix for direct sending
 │   └── sync-maildir.js         # MongoDB → Maildir sync for Dovecot
 │
 ├── public/
@@ -243,6 +246,31 @@ See `.env.example` for all options with documentation. Required:
 | `WEBHOOK_SECRET` | Webhook inbound mode only. The webhook is disabled without it. |
 
 `scripts/install.sh` generates the secrets automatically when they're left as placeholders.
+
+## Sending Mail: External Relay or Your Own Server
+
+Each domain chooses how its outgoing mail is sent (**Domains** page → *Sending*):
+
+| Method | How it works | Needs |
+|--------|--------------|-------|
+| **External relay** (default) | Mail goes through your SMTP provider (`SMTP_HOST`, e.g. Bird/Brevo) | Provider account + its SPF include |
+| **This server** (direct) | Mail goes to a local Postfix (`127.0.0.1:2525`), which delivers straight to recipients' mail servers | Outbound port 25, reverse DNS (PTR) for the server IP, `ip4:` in SPF |
+
+The method is picked by the **From** domain, so `you@domain-a.com` can send directly while `you@domain-b.com` uses the relay. Mail is **DKIM-signed by NodeMail** with a per-domain key (shown in the domain's DNS Guide) as soon as the DKIM record verifies — for both methods.
+
+### Enable direct sending
+
+```bash
+sudo bash scripts/setup-postfix.sh      # send-only Postfix on 127.0.0.1:2525 (no public listener)
+pm2 restart nodemail --update-env
+npm run check:sending                    # port 25, reverse DNS, blocklists, SPF/DKIM/DMARC per domain
+```
+
+1. Set the **PTR (reverse DNS)** of your server IP to `MAIL_HOSTNAME` in your VPS provider's panel.
+2. Publish the domain's **DKIM** record and make sure **SPF** contains `ip4:<server IP>` (DNS Guide shows both).
+3. Press **Verify DNS**, then switch the domain to **This server**.
+
+Tips: new IPs have no reputation — start with low volume. `RELAY_FALLBACK_DOMAINS="outlook.com,hotmail.com,live.com,msn.com"` (then re-run the setup script) sends mail *to* those providers via the relay while your IP warms up. If Postfix is down, direct-domain mail falls back to the relay (`DIRECT_FALLBACK_TO_RELAY=true`). Queue: `postqueue -p` · Logs: `journalctl -u postfix`.
 
 ## Security Model
 

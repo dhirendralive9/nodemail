@@ -71,6 +71,44 @@
           </div>
         </div>
 
+        <!-- DKIM Check (NodeMail's own key) -->
+        <div class="verify-card <%= results.dkim ? 'pass' : 'warn' %>">
+          <div class="verify-icon"><%= results.dkim ? '\u2713' : '\u26A0' %></div>
+          <div class="verify-body">
+            <h3>DKIM Record</h3>
+            <% if (results.dkim) { %>
+              <p>NodeMail's DKIM key is published at <code><%= results.dkimRecord.fqdn %></code> — outgoing mail from this domain is now signed.</p>
+            <% } else { %>
+              <p><%= results.dkimError || 'A record exists but does not match NodeMail\'s key.' %> Mail from this domain is sent <strong>unsigned</strong> until it is added.</p>
+              <% if (results.dkimRecord) { %>
+                <p>Add a TXT record named <code><%= results.dkimRecord.name %></code>:</p>
+                <code class="block-code" style="word-break:break-all;"><%= results.dkimRecord.value %></code>
+              <% } %>
+            <% } %>
+          </div>
+        </div>
+
+        <!-- Sending method -->
+        <div class="verify-card <%= sendingMethod === 'direct' ? ((results.ptrOk && results.hostResolvesToServer && results.spfAllowsServer) ? 'pass' : 'fail') : 'pass' %>">
+          <div class="verify-icon"><%= sendingMethod === 'direct' ? ((results.ptrOk && results.hostResolvesToServer && results.spfAllowsServer) ? '\u2713' : '\u2717') : '\u2713' %></div>
+          <div class="verify-body">
+            <h3>Sending: <%= sendingMethod === 'direct' ? 'this server (direct)' : 'external relay' %></h3>
+            <% if (sendingMethod === 'direct') { %>
+              <% if (!results.serverIP) { %>
+                <p class="text-yellow">Server IP unknown — set <code>SERVER_IP</code> in .env so reverse DNS can be checked.</p>
+              <% } else { %>
+                <p><%= results.ptrOk ? '\u2713' : '\u2717' %> Reverse DNS of <code><%= results.serverIP %></code>:
+                  <code><%= (results.ptr && results.ptr.length) ? results.ptr.join(', ') : 'none' %></code>
+                  <% if (!results.ptrOk) { %> — must be <code><%= serverHostname %></code> (set it at your VPS provider)<% } %></p>
+                <p><%= results.hostResolvesToServer ? '\u2713' : '\u2717' %> <code><%= serverHostname %></code> resolves to <code><%= results.serverIP %></code></p>
+                <p><%= results.spfAllowsServer ? '\u2713' : '\u2717' %> SPF authorizes this server<% if (!results.spfAllowsServer) { %> — add <code>ip4:<%= results.serverIP %></code> to the SPF record<% } %></p>
+              <% } %>
+            <% } else { %>
+              <p>Mail from this domain goes through your SMTP provider. Switch to direct sending on the Domains page.</p>
+            <% } %>
+          </div>
+        </div>
+
         <!-- Overall Status -->
         <div class="settings-card" style="margin-top: 24px;">
           <h2>Overall Status</h2>

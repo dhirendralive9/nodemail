@@ -48,6 +48,8 @@
                   <th>Domain</th>
                   <th>MX</th>
                   <th>SPF</th>
+                  <th>DKIM</th>
+                  <th>Sending</th>
                   <th>Status</th>
                   <th>Added</th>
                   <th>Actions</th>
@@ -64,6 +66,20 @@
                     <td>
                       <span class="status-dot <%= d.spfConfigured ? 'green' : 'red' %>"></span>
                       <%= d.spfConfigured ? 'OK' : 'Missing' %>
+                    </td>
+                    <td>
+                      <span class="status-dot <%= d.dkimConfigured ? 'green' : 'red' %>"></span>
+                      <%= d.dkimConfigured ? 'Signing' : 'Not set' %>
+                    </td>
+                    <td>
+                      <form method="POST" action="/domains/<%= d._id %>/sending" style="display:inline-flex;gap:4px;align-items:center;">
+                        <select name="sendingMethod" class="form-select" style="width:auto;padding:4px 26px 4px 8px;font-size:11px;"
+                                title="How mail from @<%= d.domain %> is sent">
+                          <option value="relay" <%= (d.sendingMethod || 'relay') === 'relay' ? 'selected' : '' %> <%= relayConfigured ? '' : 'disabled' %>>External relay</option>
+                          <option value="direct" <%= d.sendingMethod === 'direct' ? 'selected' : '' %>>This server</option>
+                        </select>
+                        <button type="submit" class="btn btn-sm">Save</button>
+                      </form>
                     </td>
                     <td>
                       <% if (d.verified) { %>
@@ -106,10 +122,19 @@
               <code><%= process.env.INBOUND_SMTP_PORT || 25 %></code>
             </div>
             <div class="info-item">
-              <span class="info-label">Outbound SMTP</span>
-              <code><%= process.env.SMTP_HOST %></code>
+              <span class="info-label">External relay</span>
+              <code><%= relayConfigured ? relayHost : 'not configured' %></code>
+            </div>
+            <div class="info-item">
+              <span class="info-label">Direct sending</span>
+              <code>Postfix 127.0.0.1:<%= process.env.POSTFIX_PORT || 2525 %></code>
             </div>
           </div>
+          <p class="card-desc" style="margin-top:12px;">
+            <strong>Sending</strong> is chosen per domain by the From address. <em>External relay</em> sends through your SMTP provider;
+            <em>This server</em> delivers directly from <code><%= serverHostname %></code> (run <code>scripts/setup-postfix.sh</code> once, and set reverse DNS for the server IP).
+            NodeMail DKIM-signs mail from a domain once its DKIM record verifies.
+          </p>
         </div>
 
       </div>

@@ -7,6 +7,23 @@
   <link rel="stylesheet" href="/css/style.css?v=<%= v %>">
 </head>
 <body>
+<%
+  var isDirect = (typeof sendingMethod !== 'undefined' && sendingMethod === 'direct');
+  var relayOn = (typeof relayConfigured === 'undefined') ? true : relayConfigured;
+  var providerInclude = '';
+  if (relayOn && smtpHost) {
+    if (smtpHost.includes('brevo')) providerInclude = 'include:spf.brevo.com';
+    else if (smtpHost.includes('mailgun')) providerInclude = 'include:mailgun.org';
+    else if (smtpHost.includes('sendgrid')) providerInclude = 'include:sendgrid.net';
+    else if (smtpHost.includes('amazonaws')) providerInclude = 'include:amazonses.com';
+    else providerInclude = 'include:' + smtpHost;
+  }
+  var spfParts = ['v=spf1'];
+  if (serverIP) spfParts.push('ip4:' + serverIP); else spfParts.push('mx');
+  if (providerInclude) spfParts.push(providerInclude);
+  spfParts.push('~all');
+  var spfValue = spfParts.join(' ');
+%>
   <div class="app">
     <%- include('../partials/sidebar') %>
 
@@ -113,20 +130,7 @@
                     <td><code>TXT</code></td>
                     <td><code>@</code> (or blank)</td>
                     <td>
-                      <code>v=spf1
-                      <% if (smtpHost.includes('brevo')) { %>
-                        include:spf.brevo.com
-                      <% } else if (smtpHost.includes('mailgun')) { %>
-                        include:mailgun.org
-                      <% } else if (smtpHost.includes('sendgrid')) { %>
-                        include:sendgrid.net
-                      <% } else if (smtpHost.includes('amazonaws')) { %>
-                        include:amazonses.com
-                      <% } else { %>
-                        include:<%= smtpHost %>
-                      <% } %>
-                      <% if (serverIP) { %>ip4:<%= serverIP %><% } %>
-                      ~all</code>
+                      <code><%= spfValue %></code>
                     </td>
                     <td><code>3600</code></td>
                   </tr>
@@ -135,9 +139,10 @@
             </div>
 
             <div class="guide-note">
-              <strong>&#128161; Tip:</strong> The <code>include:</code> must match your outbound SMTP provider.
-              You're using <code><%= smtpHost %></code> for sending.
-              If you already have an SPF record, merge the <code>include:</code> into your existing record — don't create a second TXT record for SPF.
+              <strong>&#128161; Tip:</strong> This domain sends via
+              <strong><%= isDirect ? 'this server (direct)' : 'the external relay (' + smtpHost + ')' %></strong>.
+              <% if (serverIP) { %><code>ip4:<%= serverIP %></code> authorizes this server<% } %><% if (providerInclude) { %><%= serverIP ? ' and ' : '' %><code><%= providerInclude %></code> authorizes your relay provider<% } %> — keeping both lets you switch methods any time.
+              If you already have an SPF record, merge these into it — never publish two SPF TXT records.
             </div>
           </div>
         </div>
@@ -147,43 +152,57 @@
           <div class="step-number">4</div>
           <div class="step-content">
             <h2>DKIM Record — Email signature verification</h2>
-            <p>DKIM adds a cryptographic signature to your outgoing emails. This is configured through your SMTP provider.</p>
+            <p>NodeMail signs mail from <code><%= domain.domain %></code> with its own DKIM key once this record is published and verified.</p>
 
+            <% if (typeof dkim !== 'undefined' && dkim) { %>
+            <div class="dns-record-box">
+              <table class="dns-table">
+                <thead>
+                  <tr><th>Type</th><th>Name / Host</th><th>Value</th><th>TTL</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>TXT</code></td>
+                    <td><code><%= dkim.name %></code></td>
+                    <td><code style="word-break:break-all;"><%= dkim.value %></code></td>
+                    <td><code>3600</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
             <div class="guide-note">
-              <strong>&#128736; Setup via your SMTP provider:</strong>
-              <% if (smtpHost.includes('brevo')) { %>
-                <ol>
-                  <li>Log in to <a href="https://app.brevo.com" target="_blank">Brevo dashboard</a></li>
-                  <li>Go to <strong>Settings → Senders, Domains & Dedicated IPs → Domains</strong></li>
-                  <li>Click <strong>Add a domain</strong> and enter <code><%= domain.domain %></code></li>
-                  <li>Brevo will give you DKIM DNS records (a CNAME or TXT record) — add them in your DNS</li>
-                  <li>Click <strong>Verify</strong> in Brevo once added</li>
-                </ol>
-              <% } else if (smtpHost.includes('mailgun')) { %>
-                <ol>
-                  <li>Log in to <a href="https://app.mailgun.com" target="_blank">Mailgun dashboard</a></li>
-                  <li>Go to <strong>Sending → Domains → Add New Domain</strong></li>
-                  <li>Add <code><%= domain.domain %></code> and follow the DNS setup wizard</li>
-                  <li>Add the provided DKIM TXT records to your DNS</li>
-                </ol>
-              <% } else if (smtpHost.includes('sendgrid')) { %>
-                <ol>
-                  <li>Log in to <a href="https://app.sendgrid.com" target="_blank">SendGrid dashboard</a></li>
-                  <li>Go to <strong>Settings → Sender Authentication → Domain Authentication</strong></li>
-                  <li>Follow the wizard for <code><%= domain.domain %></code></li>
-                  <li>Add the provided CNAME records to your DNS</li>
-                </ol>
-              <% } else { %>
-                <ol>
-                  <li>Log in to your SMTP provider's dashboard (<code><%= smtpHost %></code>)</li>
-                  <li>Find the domain authentication or DKIM settings</li>
-                  <li>Add <code><%= domain.domain %></code> and follow their instructions</li>
-                  <li>They'll provide DNS records (usually TXT or CNAME) to add</li>
-                </ol>
+              <strong>&#128161; Long value:</strong> the key is longer than 255 characters. Cloudflare and most DNS panels accept it pasted as one value;
+              some older panels need it split into several quoted strings in the same TXT record.
+              <% if (!isDirect && providerInclude) { %>
+                <br>Your relay provider (<code><%= smtpHost %></code>) may also ask you to add its own DKIM record — keep both; they use different names.
               <% } %>
+            </div>
+            <% } %>
+          </div>
+        </div>
+
+        <% if (isDirect) { %>
+        <!-- ─── STEP 4b: Reverse DNS (direct sending) ─── -->
+        <div class="guide-step">
+          <div class="step-number">4b</div>
+          <div class="step-content">
+            <h2>Reverse DNS (PTR) — required for sending from this server</h2>
+            <p>Gmail, Outlook and others reject or junk mail from servers without matching reverse DNS. This is set at your <strong>VPS provider</strong> (not your domain's DNS).</p>
+            <div class="dns-record-box">
+              <table class="dns-table">
+                <thead><tr><th>IP address</th><th>PTR (reverse DNS) must be</th></tr></thead>
+                <tbody>
+                  <tr><td><code><%= serverIP || 'YOUR_SERVER_IP' %></code></td><td><code><%= serverHostname %></code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="guide-note">
+              <strong>&#128736; Also:</strong> <code><%= serverHostname %></code> must have an A record pointing back to <code><%= serverIP || 'YOUR_SERVER_IP' %></code>.
+              Run <code>npm run check:sending</code> on the server to test reverse DNS, outbound port 25 and blocklists.
             </div>
           </div>
         </div>
+        <% } %>
 
         <!-- ─── STEP 5: DMARC ─── -->
         <div class="guide-step">
@@ -391,11 +410,17 @@ sudo ss -tlnp | grep -E ':25|:587|:993'</pre>
                 <td>SPF</td>
                 <td><code>TXT</code></td>
                 <td><code>@</code></td>
-                <td><code>v=spf1
-                  <% if (smtpHost.includes('brevo')) { %>include:spf.brevo.com<% } else if (smtpHost.includes('mailgun')) { %>include:mailgun.org<% } else if (smtpHost.includes('sendgrid')) { %>include:sendgrid.net<% } else { %>include:<%= smtpHost %><% } %>
-                  <% if (serverIP) { %>ip4:<%= serverIP %><% } %> ~all</code>
+                <td><code><%= spfValue %></code>
                 </td>
               </tr>
+              <% if (typeof dkim !== 'undefined' && dkim) { %>
+              <tr>
+                <td>DKIM</td>
+                <td><code>TXT</code></td>
+                <td><code><%= dkim.name %></code></td>
+                <td><code style="word-break:break-all;"><%= dkim.value %></code></td>
+              </tr>
+              <% } %>
               <tr>
                 <td>DMARC</td>
                 <td><code>TXT</code></td>

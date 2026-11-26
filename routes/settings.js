@@ -8,6 +8,8 @@ const User    = require("../models/User");
 const Folder  = require("../models/Folder");
 const Email   = require("../models/Email");
 const { requireAuth } = require("../lib/auth");
+const { ensureDkimKey, dkimRecord, txtMatchesKey } = require("../lib/dkim");
+const { invalidateDomainCache, RELAY_CONFIGURED, POSTFIX_PORT } = require("../lib/mailer");
 const {
   str, isObjectId, toIdArray, isEmail, isDomain, requireAdmin, isAdminUser,
 } = require("../lib/security");
@@ -79,6 +81,8 @@ router.get("/domains", async (req, res) => {
     domains,
     sidebar,
     session: req.session,
+    relayConfigured: RELAY_CONFIGURED,
+    relayHost: process.env.SMTP_HOST || "",
     serverHostname: getServerHostname(),
     error: flash(req.query.error),
     success: flash(req.query.success),
@@ -93,8 +97,26 @@ router.post("/domains/add", async (req, res) => {
   const exists = await Domain.findOne({ domain });
   if (exists) return res.redirect("/domains?error=Domain already added");
 
-  await Domain.create({ domain, addedBy: req.session.userId });
+  const defaultMethod = process.env.DEFAULT_SENDING_METHOD === "direct" ? "direct" : "relay";
+  const created = await Domain.create({ domain, addedBy: req.session.userId, sendingMethod: defaultMethod });
+  await ensureDkimKey(created._id);
   res.redirect("/domains?success=Domain added! Configure DNS then verify.");
+});
+
+// ── Choose how mail from this domain is sent: external relay or this server ──
+router.post("/domains/:id/sending", async (req, res) => {
+  const method = str(req.body.sendingMethod, 10);
+  if (!["relay", "direct"].includes(method)) return res.redirect("/domains?error=Invalid sending method");
+  if (method === "relay" && !RELAY_CONFIGURED) {
+    return res.redirect("/domains?error=" + encodeURIComponent("No external SMTP relay is configured (SMTP_HOST in .env)"));
+  }
+  const domainDoc = await Domain.findById(req.params.id);
+  if (!domainDoc) return res.redirect("/domains?error=Domain not found");
+  domainDoc.sendingMethod = method;
+  await domainDoc.save();
+  invalidateDomainCache(domainDoc.domain);
+  const label = method === "direct" ? "this server (direct)" : "the external relay";
+  res.redirect("/domains?success=" + encodeURIComponent(`${domainDoc.domain} now sends via ${label}. Check its DNS Guide for the matching SPF record.`));
 });
 
 router.post("/domains/:id/delete", async (req, res) => {
@@ -106,6 +128,7 @@ router.post("/domains/:id/delete", async (req, res) => {
       removeAutoconfig(domainDoc.domain);
     } catch (_) {}
     await domainDoc.deleteOne();
+    invalidateDomainCache(domainDoc.domain);
   }
   res.redirect("/domains?success=Domain and its mailboxes removed");
 });
@@ -155,10 +178,45 @@ router.post("/domains/:id/verify", async (req, res) => {
     }
   } catch (err) { /* optional */ }
 
+  // ── DKIM (NodeMail's own key) ──
+  const dkim = await ensureDkimKey(domainDoc._id);
+  const keyDoc = await Domain.findById(domainDoc._id); // reload (key may have just been created)
+  results.dkimRecord = dkim;
+  try {
+    const txt = await dns.resolveTxt(dkim.fqdn);
+    results.dkim = txtMatchesKey(txt, keyDoc.dkimPublicKey);
+    results.dkimFound = txt.map((r) => r.join("")).join("\n").slice(0, 600);
+  } catch (err) {
+    results.dkim = false;
+    results.dkimError = err.code === "ENOTFOUND" || err.code === "ENODATA" ? "No DKIM record found" : "DKIM lookup failed";
+  }
+
+  // ── Direct sending: reverse DNS + SPF must authorize this server ──
+  const serverIP = detectServerIP();
+  results.serverIP = serverIP;
+  if (serverIP) {
+    results.spfAllowsServer = !!(results.spfValue && results.spfValue.split(/\s+/).some((m) =>
+      m === `ip4:${serverIP}` || m === `+ip4:${serverIP}` || m === "mx" || m === "+mx" || m === "a" || m === `a:${serverHostname}`));
+    try {
+      results.ptr = await dns.reverse(serverIP);
+      results.ptrOk = results.ptr.some((h) => h.toLowerCase().replace(/\.$/, "") === serverHostname.toLowerCase());
+    } catch (err) {
+      results.ptr = [];
+      results.ptrOk = false;
+    }
+    try {
+      results.hostResolvesToServer = (await dns.resolve4(serverHostname)).includes(serverIP);
+    } catch (_) {
+      results.hostResolvesToServer = false;
+    }
+  }
+
+  domainDoc.dkimConfigured = !!results.dkim;
   domainDoc.mxConfigured = results.mx;
   domainDoc.spfConfigured = results.spf;
   domainDoc.verified = results.mx && results.spf;
   await domainDoc.save();
+  invalidateDomainCache(domainDoc.domain);
 
   let autoconfigResult = null;
   if (domainDoc.verified) {
@@ -176,6 +234,7 @@ router.post("/domains/:id/verify", async (req, res) => {
   res.render("settings/domain-verify", {
     domain: domainDoc,
     results,
+    sendingMethod: domainDoc.sendingMethod || "relay",
     autoconfigResult,
     sidebar,
     session: req.session,
@@ -187,10 +246,14 @@ router.get("/domains/:id/guide", async (req, res) => {
   const domainDoc = await Domain.findById(req.params.id);
   if (!domainDoc) return res.redirect("/domains?error=Domain not found");
 
+  const dkim = await ensureDkimKey(domainDoc._id);
   const sidebar = await getSidebar(req.session.userId);
 
   res.render("settings/domain-guide", {
     domain: domainDoc,
+    dkim,
+    sendingMethod: domainDoc.sendingMethod || "relay",
+    relayConfigured: RELAY_CONFIGURED,
     sidebar,
     session: req.session,
     serverHostname: getServerHostname(),
