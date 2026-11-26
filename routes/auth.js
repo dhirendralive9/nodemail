@@ -6,6 +6,7 @@ const User     = require("../models/User");
 const { checkBan, recordAttempt } = require("../lib/ipban");
 const { getClientIP, isLoopback, normalizeIP } = require("../lib/clientIp");
 const { str, safeEqual } = require("../lib/security");
+const { isCapEnabled, verifyCapToken } = require("../lib/cap");
 
 const TURNSTILE_SITE_KEY   = process.env.TURNSTILE_SITE_KEY || "";
 const TURNSTILE_SECRET_KEY = process.env.TURNSTILE_SECRET_KEY || "";
@@ -49,6 +50,7 @@ router.get("/login", async (req, res) => {
     error: ban.banned ? `Too many failed attempts. Try again in ${ban.remainingMin} minute${ban.remainingMin !== 1 ? "s" : ""}.` : null,
     turnstileEnabled: TURNSTILE_ENABLED,
     turnstileSiteKey: TURNSTILE_SITE_KEY,
+    capEnabled: isCapEnabled(),
     banned: ban.banned,
   });
 });
@@ -63,6 +65,7 @@ router.post("/login", async (req, res, next) => {
     error: msg,
     turnstileEnabled: TURNSTILE_ENABLED,
     turnstileSiteKey: TURNSTILE_SITE_KEY,
+    capEnabled: isCapEnabled(),
     banned,
   });
 
@@ -74,6 +77,15 @@ router.post("/login", async (req, res, next) => {
   }
 
   if (!cleanEmail || !password) return renderError("Invalid credentials");
+
+  // ── Cap (trycap.dev) proof-of-work check — single-use token from the widget ──
+  if (isCapEnabled()) {
+    const capOk = await verifyCapToken(str(req.body["cap-token"], 200));
+    if (!capOk) {
+      await recordAttempt({ email: cleanEmail, ip, userAgent, success: false, reason: "cap_fail" });
+      return renderError("Please complete the security check.");
+    }
+  }
 
   // ── Turnstile verification ──
   if (TURNSTILE_ENABLED) {

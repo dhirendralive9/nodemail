@@ -34,6 +34,7 @@ Self-hosted webmail application built with Node.js, Express, EJS, and MongoDB. S
 - IP-based rate limiting and auto-ban (configurable thresholds)
 - Login logging with full audit trail (IP, user agent, success/fail, reason)
 - Security dashboard with stats and filterable log viewer
+- Self-hosted [Cap](https://trycap.dev) proof-of-work CAPTCHA on the login page (on by default)
 - Optional Cloudflare Turnstile on login page
 - TLS on both SMTP servers using Let's Encrypt certs
 - Helmet security headers, bcrypt passwords, session auth
@@ -49,7 +50,7 @@ Self-hosted webmail application built with Node.js, Express, EJS, and MongoDB. S
 ## Requirements
 
 - **Debian/Ubuntu** server (tested on Debian 12)
-- **Node.js 20 LTS**
+- **Node.js 20.18.1+** (20 LTS or 22 LTS)
 - **MongoDB 4.4+**
 - **Domain** with DNS access
 - **Port 25** open (most dedicated servers; blocked on AWS/GCP/Azure)
@@ -248,6 +249,7 @@ See `.env.example` for all options with documentation. Required:
 - **Admin** = the first user created. Only the admin can manage domains, mailboxes, users and view the security log.
 - **Sessions** are stored in MongoDB (`sessions` collection), cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. Changing a password signs out the user's other devices.
 - **CSRF**: state-changing requests must come from the same origin (Origin/Referer check).
+- **Login CAPTCHA**: [Cap](https://trycap.dev) runs inside NodeMail (`capjs-core`), with the widget and WASM solvers served from `/vendor/cap/` — no third-party requests. Tokens are single-use and stored in the `cap_store` collection with automatic expiry. Disable with `CAP_ENABLED=false`.
 - **Email HTML** is sanitized server-side and rendered in a script-less sandboxed iframe on a light background.
 - **Client IP**: only the local reverse proxy is trusted (`TRUST_PROXY=loopback`); `CF-Connecting-IP` is honoured only for requests that actually come from Cloudflare's IP ranges.
 - **Rate limits**: global per-IP limit, login limit, IP bans shared by web, SMTP relay and IMAP logins, per-user hourly caps on the SMTP relay.
@@ -255,12 +257,13 @@ See `.env.example` for all options with documentation. Required:
 
 Run `npm run check` before deploying (syntax-checks all code and compiles every view).
 
-## Upgrading an existing install (v1.0 → v1.1)
+## Upgrading an existing install (v1.0 → v1.2)
 
 ```bash
 cd /root/nodemail
 git pull                      # or copy the new files over
-npm install --production
+node -v                       # must be 20.18.1 or newer
+npm ci --omit=dev             # installs exactly the audited versions in package-lock.json
 
 # 1. Secrets — add to .env if missing (install.sh does this for you):
 #      SESSION_SECRET=<openssl rand -hex 32>   (if still the placeholder)

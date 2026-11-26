@@ -51,8 +51,11 @@ app.use(helmet({
     useDefaults: false,
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net", "https://challenges.cloudflare.com"],
+      // 'wasm-unsafe-eval' lets the Cap widget compile its WebAssembly solver
+      // (it does NOT allow eval()); blob: workers run the solver threads.
+      scriptSrc: ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", "https://cdn.jsdelivr.net", "https://challenges.cloudflare.com"],
       scriptSrcAttr: ["'unsafe-inline'"],
+      workerSrc: ["'self'", "blob:"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net", "https://fonts.googleapis.com"],
       // Email bodies (rendered in a srcdoc iframe, which inherits this policy)
       // routinely load remote images and web fonts.
@@ -75,6 +78,9 @@ app.use(express.static(path.join(__dirname, "public"), {
   maxAge: "30d",
   immutable: true,
 }));
+
+// ── Cap (trycap.dev) proof-of-work CAPTCHA: widget assets + challenge/redeem API ──
+app.use(require("./routes/cap"));
 
 // ── Inbound webhook: mounted BEFORE the auth-gated routers and global body
 //    parsers (it has its own parsers, size limits and secret check). ──
@@ -182,6 +188,9 @@ async function start() {
   } catch (err) {
     if (err.codeName !== "NamespaceNotFound") console.warn("LoginLog index sync:", err.message);
   }
+
+  const { isCapEnabled } = require("./lib/cap");
+  console.log(`Login CAPTCHA: Cap ${isCapEnabled() ? "enabled" : "disabled"}${process.env.TURNSTILE_SITE_KEY ? " + Turnstile" : ""}`);
 
   // Create the initial admin only with a real password.
   const userCount = await User.countDocuments();

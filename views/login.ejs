@@ -8,8 +8,32 @@
   <% if (turnstileEnabled) { %>
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <% } %>
+  <% if (typeof capEnabled !== 'undefined' && capEnabled) { %>
+    <script>
+      // Cap (trycap.dev): load solver files from this server, not a CDN
+      window.CAP_CUSTOM_WASM_URL = "/vendor/cap/cap_wasm_bg.wasm";
+      window.CAP_CUSTOM_HASHWX_URL = "/vendor/cap/hashwx.wasm";
+      window.CAP_PAKO_URL = "/vendor/cap/pako_inflate.min.js";
+      window.CAP_ISOLATE = true; // run Cap's detection frame in an opaque-origin sandbox
+    </script>
+    <script src="/vendor/cap/cap.min.js?v=<%= v %>"></script>
+  <% } %>
   <style>
     .cf-turnstile { margin: 16px 0 4px; }
+    cap-widget {
+      display: block;
+      margin: 16px 0 4px;
+      --cap-widget-width: 100%;
+      --cap-background: var(--bg-card, #1c1c1c);
+      --cap-border-color: var(--border, #2e2e2e);
+      --cap-border-radius: var(--radius, 6px);
+      --cap-color: var(--text, #e5e5e5);
+      --cap-checkbox-background: transparent;
+      --cap-checkbox-border: 1px solid var(--border, #3a3a3a);
+      --cap-spinner-color: var(--accent-h, #f59e0b);
+      --cap-spinner-background-color: var(--border, #2e2e2e);
+      --cap-font: inherit;
+    }
     .banned-msg {
       background: var(--red-dim);
       border: 1px solid var(--red);
@@ -50,6 +74,10 @@
           <label>Password</label>
           <input type="password" name="password" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;" required>
         </div>
+
+        <% if (typeof capEnabled !== 'undefined' && capEnabled && !(typeof banned !== 'undefined' && banned)) { %>
+          <cap-widget id="cap" data-cap-api-endpoint="/cap/" required></cap-widget>
+        <% } %>
 
         <% if (turnstileEnabled && !(typeof banned !== 'undefined' && banned)) { %>
           <div class="cf-turnstile" data-sitekey="<%= turnstileSiteKey %>" data-theme="dark"></div>
