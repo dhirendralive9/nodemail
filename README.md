@@ -50,7 +50,7 @@ Self-hosted webmail application built with Node.js, Express, EJS, and MongoDB. S
 ## Requirements
 
 - **Debian/Ubuntu** server (tested on Debian 12)
-- **Node.js 20.18.1+** (20 LTS or 22 LTS)
+- **Node.js 22.12+** (22 LTS or 24 LTS — Node 20 is end-of-life)
 - **MongoDB 4.4+**
 - **Domain** with DNS access
 - **Port 25** open (most dedicated servers; blocked on AWS/GCP/Azure)
@@ -290,7 +290,7 @@ Run `npm run check` before deploying (syntax-checks all code and compiles every 
 ```bash
 cd /root/nodemail
 git pull                      # or copy the new files over
-node -v                       # must be 20.18.1 or newer
+node -v                       # must be 22.12 or newer
 npm ci --omit=dev             # installs exactly the audited versions in package-lock.json
 
 # 1. Secrets — add to .env if missing (install.sh does this for you):
