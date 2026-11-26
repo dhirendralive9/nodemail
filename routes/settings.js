@@ -199,13 +199,14 @@ router.post("/domains/:id/verify", async (req, res) => {
       m === `ip4:${serverIP}` || m === `+ip4:${serverIP}` || m === "mx" || m === "+mx" || m === "a" || m === `a:${serverHostname}`));
     try {
       results.ptr = await dns.reverse(serverIP);
-      results.ptrOk = results.ptr.some((h) => h.toLowerCase().replace(/\.$/, "") === serverHostname.toLowerCase());
+      results.heloName = (process.env.SMTP_HELO_NAME || serverHostname).toLowerCase();
+      results.ptrOk = results.ptr.some((h) => h.toLowerCase().replace(/\.$/, "") === results.heloName);
     } catch (err) {
       results.ptr = [];
       results.ptrOk = false;
     }
     try {
-      results.hostResolvesToServer = (await dns.resolve4(serverHostname)).includes(serverIP);
+      results.hostResolvesToServer = (await dns.resolve4(process.env.SMTP_HELO_NAME || serverHostname)).includes(serverIP);
     } catch (_) {
       results.hostResolvesToServer = false;
     }
@@ -257,6 +258,7 @@ router.get("/domains/:id/guide", async (req, res) => {
     sidebar,
     session: req.session,
     serverHostname: getServerHostname(),
+    heloName: process.env.SMTP_HELO_NAME || getServerHostname(),
     serverIP: detectServerIP(),
     smtpHost: process.env.SMTP_HOST || "smtp-relay.brevo.com",
     inboundMode: process.env.INBOUND_MODE || "smtp",

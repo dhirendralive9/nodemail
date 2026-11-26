@@ -99,8 +99,8 @@
               <% } else { %>
                 <p><%= results.ptrOk ? '\u2713' : '\u2717' %> Reverse DNS of <code><%= results.serverIP %></code>:
                   <code><%= (results.ptr && results.ptr.length) ? results.ptr.join(', ') : 'none' %></code>
-                  <% if (!results.ptrOk) { %> — must be <code><%= serverHostname %></code> (set it at your VPS provider)<% } %></p>
-                <p><%= results.hostResolvesToServer ? '\u2713' : '\u2717' %> <code><%= serverHostname %></code> resolves to <code><%= results.serverIP %></code></p>
+                  <% if (!results.ptrOk) { %> — must be <code><%= results.heloName %></code> (set it at your VPS provider, or set <code>SMTP_HELO_NAME</code> to the PTR name)<% } %></p>
+                <p><%= results.hostResolvesToServer ? '\u2713' : '\u2717' %> <code><%= results.heloName %></code> resolves to <code><%= results.serverIP %></code></p>
                 <p><%= results.spfAllowsServer ? '\u2713' : '\u2717' %> SPF authorizes this server<% if (!results.spfAllowsServer) { %> — add <code>ip4:<%= results.serverIP %></code> to the SPF record<% } %></p>
               <% } %>
             <% } else { %>

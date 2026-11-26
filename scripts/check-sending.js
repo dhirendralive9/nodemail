@@ -10,7 +10,8 @@ const dns = require("dns").promises;
 const net = require("net");
 const os = require("os");
 
-const HOST = (process.env.MAIL_HOSTNAME || "").toLowerCase();
+// The name Postfix announces (HELO) — must match the IP's reverse DNS.
+const HOST = (process.env.SMTP_HELO_NAME || process.env.MAIL_HOSTNAME || "").toLowerCase();
 const POSTFIX_PORT = Number(process.env.POSTFIX_PORT) || 2525;
 
 let problems = 0;
@@ -54,6 +55,7 @@ async function dnsbl(ip, zone) {
 (async () => {
   console.log("\nNodeMail — direct sending check\n");
   if (!HOST) { bad("MAIL_HOSTNAME is not set in .env"); process.exit(1); }
+  console.log(`Sending hostname (HELO): ${HOST}${process.env.SMTP_HELO_NAME ? "  (SMTP_HELO_NAME)" : "  (MAIL_HOSTNAME)"}\n`);
 
   // ── Network ──
   console.log("Network");
@@ -77,7 +79,8 @@ async function dnsbl(ip, zone) {
     }
     try {
       const ptr = (await dns.reverse(v4)).map((h) => h.toLowerCase().replace(/\.$/, ""));
-      ptr.includes(HOST) ? ok(`Reverse DNS ${v4} → ${HOST}`) : bad(`Reverse DNS of ${v4} is ${ptr.join(", ") || "empty"}`, `set the PTR record for ${v4} to ${HOST} in your VPS provider's panel`);
+      ptr.includes(HOST) ? ok(`Reverse DNS ${v4} → ${HOST}`) : bad(`Reverse DNS of ${v4} is ${ptr.join(", ") || "empty"}, but this server introduces itself as ${HOST}`,
+        `either set the PTR for ${v4} to ${HOST} at your VPS provider, or set SMTP_HELO_NAME=${ptr[0] || "<ptr name>"} in .env (that name needs an A record → ${v4}, not proxied), then re-run setup-postfix.sh`);
     } catch (_) {
       bad(`No reverse DNS (PTR) for ${v4}`, `set the PTR record for ${v4} to ${HOST} in your VPS provider's panel`);
     }

@@ -42,6 +42,9 @@ envget() {
 }
 
 MAIL_HOSTNAME="$(envget MAIL_HOSTNAME)"
+# Name Postfix announces (HELO). Must equal the server IP's reverse DNS (PTR).
+# Defaults to MAIL_HOSTNAME; set SMTP_HELO_NAME if your PTR is a different name.
+HELO_NAME="$(envget SMTP_HELO_NAME)"; HELO_NAME="${HELO_NAME:-$MAIL_HOSTNAME}"
 POSTFIX_PORT="$(envget POSTFIX_PORT)"; POSTFIX_PORT="${POSTFIX_PORT:-2525}"
 POSTFIX_IPV6="$(envget POSTFIX_IPV6)"
 RELAY_FALLBACK_DOMAINS="$(envget RELAY_FALLBACK_DOMAINS)"
@@ -60,14 +63,15 @@ echo ""
 echo "╔══════════════════════════════════════════╗"
 echo "║   NodeMail — Postfix direct sending      ║"
 echo "╚══════════════════════════════════════════╝"
-echo "Hostname: $MAIL_HOSTNAME   Local port: 127.0.0.1:$POSTFIX_PORT"
+echo "HELO name: $HELO_NAME   Local port: 127.0.0.1:$POSTFIX_PORT"
 echo ""
 
 # ─── 1. Install ───
 echo "[1/5] Installing Postfix..."
 export DEBIAN_FRONTEND=noninteractive
 echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections
-echo "postfix postfix/mailname string $MAIL_HOSTNAME" | debconf-set-selections
+echo "postfix postfix/mailname string $HELO_NAME" | debconf-set-selections
+apt-get update -qq
 apt-get install -y -qq postfix libsasl2-modules ca-certificates > /dev/null
 # "No configuration" installs ship without main.cf; Postfix's built-in defaults
 # plus the settings below are all we need (the .dist sample has blank values
@@ -75,7 +79,7 @@ apt-get install -y -qq postfix libsasl2-modules ca-certificates > /dev/null
 if [ ! -f /etc/postfix/main.cf ] || cmp -s /etc/postfix/main.cf /usr/share/postfix/main.cf.dist; then
   : > /etc/postfix/main.cf
 fi
-echo "$MAIL_HOSTNAME" > /etc/mailname
+echo "$HELO_NAME" > /etc/mailname
 echo "  Done"
 
 # ─── 2. Core settings ───
@@ -84,8 +88,8 @@ PROTOCOLS="ipv4"
 [ "${POSTFIX_IPV6:-no}" = "yes" ] && PROTOCOLS="all"
 
 postconf -e \
-  "myhostname = $MAIL_HOSTNAME" \
-  "myorigin = $MAIL_HOSTNAME" \
+  "myhostname = $HELO_NAME" \
+  "myorigin = $HELO_NAME" \
   "mydestination =" \
   "local_transport = error:local delivery is disabled" \
   "alias_maps =" \

@@ -192,12 +192,12 @@
               <table class="dns-table">
                 <thead><tr><th>IP address</th><th>PTR (reverse DNS) must be</th></tr></thead>
                 <tbody>
-                  <tr><td><code><%= serverIP || 'YOUR_SERVER_IP' %></code></td><td><code><%= serverHostname %></code></td></tr>
+                  <tr><td><code><%= serverIP || 'YOUR_SERVER_IP' %></code></td><td><code><%= (typeof heloName !== 'undefined' && heloName) || serverHostname %></code></td></tr>
                 </tbody>
               </table>
             </div>
             <div class="guide-note">
-              <strong>&#128736; Also:</strong> <code><%= serverHostname %></code> must have an A record pointing back to <code><%= serverIP || 'YOUR_SERVER_IP' %></code>.
+              <strong>&#128736; Also:</strong> <code><%= (typeof heloName !== 'undefined' && heloName) || serverHostname %></code> must have an A record pointing back to <code><%= serverIP || 'YOUR_SERVER_IP' %></code>.
               Run <code>npm run check:sending</code> on the server to test reverse DNS, outbound port 25 and blocklists.
             </div>
           </div>
