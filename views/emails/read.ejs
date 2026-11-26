@@ -74,14 +74,27 @@
         <div class="email-body">
           <% if (email.htmlBody && email.htmlBody.trim()) { %>
             <%
-              var darkStyle = '<style>body{background:#1c1c1c!important;color:#d4d4d4!important;font-family:IBM Plex Sans,-apple-system,sans-serif;padding:16px;margin:0;font-size:14px;line-height:1.7;}a{color:#f59e0b!important;}img{max-width:100%;height:auto;}table{border-collapse:collapse;}td,th{border:1px solid #2e2e2e;padding:6px 10px;}</style>';
-              var safeHtml = darkStyle + email.htmlBody;
+              // Render sender HTML on a light card (like Gmail/Outlook) so the
+              // sender's intended dark-on-white colors stay legible. Forcing a
+              // dark background here made dark sender text invisible.
+              var baseHead = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+                + '<style>'
+                + 'html,body{background:#ffffff;margin:0;}'
+                + 'body{color:#1a1a1a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:20px;font-size:14px;line-height:1.6;word-wrap:break-word;overflow-wrap:break-word;}'
+                + 'a{color:#2563eb;}'
+                + 'img{max-width:100%;height:auto;}'
+                + 'table{max-width:100%;}'
+                + '</style>';
+              // Escape for the srcdoc attribute context (& first, then ") so the
+              // browser reconstructs the exact original HTML before parsing it.
+              var safeHtml = (baseHead + email.htmlBody).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
             %>
             <iframe
-              srcdoc="<%- safeHtml.replace(/"/g, '&quot;') %>"
+              srcdoc="<%- safeHtml %>"
               sandbox="allow-same-origin"
-              style="width:100%;border:1px solid var(--border);border-radius:var(--radius);min-height:300px;background:#1c1c1c;"
-              onload="this.style.height = Math.max(300, this.contentWindow.document.body.scrollHeight + 40) + 'px'"
+              referrerpolicy="no-referrer"
+              style="width:100%;border:1px solid var(--border);border-radius:var(--radius);min-height:300px;background:#ffffff;"
+              onload="try{this.style.height=Math.max(300,this.contentWindow.document.body.scrollHeight+40)+'px';}catch(e){}"
             ></iframe>
           <% } else if (email.textBody && email.textBody.trim()) { %>
             <pre class="text-body"><%= email.textBody %></pre>
